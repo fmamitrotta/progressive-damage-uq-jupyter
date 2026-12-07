@@ -3,17 +3,19 @@
 oht_campaign.py
 ---------------
 Runs rows of a design CSV through the M1 open-hole tension model, several Abaqus jobs at a time,
-and saves one result JSON per sample. NB9's campaign driver.
+and saves one result JSON per sample. The campaign driver of the surrogate's training and
+validation designs.
 
 Plain Python 3 and never Abaqus-side (it does not import abaqus), so it runs unchanged on
 Windows and Linux, and may be imported or run from a shell. With no options it runs the whole
-training design, runs/nb09/design_train.csv, into runs/nb09/train:
+training design, <RUNS_DIR>/design_train.csv, into <RUNS_DIR>/train (RUNS_DIR, below, is the
+campaign folder):
 
     python scripts/oht_campaign.py
     python scripts/oht_campaign.py --rows 0-31 --workers 5        # a part of it, 5 jobs at once
 
 How a sample runs. Abaqus/CAE builds the model only once, writing a template input file
-(runs/nb09/template/M1.inp, made by build_open_hole_tension.py with inp_only=1). Every sample
+(<RUNS_DIR>/template/M1.inp, made by build_open_hole_tension.py with inp_only=1). Every sample
 copies it with its own 15 material values on the three material data lines, solves it with
 `abaqus job=` and reads the results with `abaqus python extract_open_hole_tension.py`, in its own
 working folder, so concurrent jobs never share a file. No CAE session runs per job, so no CAE
@@ -54,22 +56,23 @@ from pathlib import Path
 import psutil
 
 SCRIPTS_DIR = Path(__file__).resolve().parent  # where the build and extraction scripts live
-RUNS_DIR = SCRIPTS_DIR.parent / "runs" / "nb09"
+RUNS_DIR = SCRIPTS_DIR.parent / "runs" / "nb09"  # the campaign folder: design CSVs, template and results
 TEMPLATE_DIR = RUNS_DIR / "template"
 
-# The 15 uncertain inputs, in design-CSV column order (NB6's names, as the build script reads them).
+# The 15 uncertain inputs, in design-CSV column order (the build script's names).
 INPUTS = ["E1", "E2", "nu12", "G12", "G23", "X_T", "X_C", "Y_T", "Y_C", "S_L", "S_T",
           "G_fT", "G_fC", "G_mT", "G_mC"]
 # The three material data lines of the input file: keyword line -> the inputs on the line after it, in
-# Abaqus's order. G13 = G12 in every sample: one variable (NB9).
+# Abaqus's order. G13 = G12 in every sample: one variable (the ply is transversely isotropic, as in the benchmark's data).
 MATERIAL_LINES = {"*Elastic, type=LAMINA": ("E1", "E2", "nu12", "G12", "G13", "G23"),
                   "*Damage Initiation, criterion=HASHIN": ("X_T", "X_C", "Y_T", "Y_C", "S_L", "S_T"),
                   "*Damage Evolution, type=ENERGY": ("G_fT", "G_fC", "G_mT", "G_mC")}
-MESHES = {"M1": (20, 15)}  # (ncirc, nrad): NB6's coarsest mesh, 1200 elements; the only one NB9 uses
-# Solver tokens of one job, from each of QSD and QXT, by cores per job (NB9's job logs).
+MESHES = {"M1": (20, 15)}  # (ncirc, nrad): the coarsest mesh, 1200 elements (20 x 15 x 4); the only one the campaigns use
+# Solver tokens of one job, from each of QSD and QXT, by cores per job (read off the licence server while
+# jobs of 1, 2, 4 and 6 cores ran).
 TOKENS_PER_JOB = {1: 50, 2: 59, 4: 76, 6: 94}
-PEAK_RAM_GB = 0.65  # largest process-tree memory of one M1 job (NB9, with CAE in the tree)
-# A job checks out its tokens about 6-9 s after launch (NB9's job logs), so the licence server does not see it
+PEAK_RAM_GB = 0.65  # largest process-tree memory of one M1 job (measured with the CAE process in the tree)
+# A job checks out its tokens about 6-9 s after launch (read from job logs), so the licence server does not see it
 # at once: a job launched less than this many seconds ago counts as already holding its tokens.
 CHECKOUT_S = 30.0
 STATUS_FIELDS = ["sample", "accepted", "reason", "wall_s", "cpu_s", "peak_ram_mb", "tokens"]
@@ -88,7 +91,7 @@ def drop_failed_frame(r):
     A job that stops early ends with a frame at the same displacement as the one before it: Abaqus writes the last,
     unconverged attempt of the failed increment at the step time of the last converged one. Its load is usually that
     of the previous frame but can be garbage, which would be taken as the peak.
-    extract_open_hole_tension.py drops that frame itself since NB11 and then writes `ft0_init_order` into the result;
+    extract_open_hole_tension.py now drops that frame itself and then writes `ft0_init_order` into the result;
     this function cleans the result files written before, and does nothing to a clean one (a clean file can still end
     on two equal float32 displacements, which are two converged increments, not a failed attempt).
     """
@@ -123,11 +126,11 @@ def drop_displacement(r):
 def acceptance_reason(r):
     """Return '' if a sample's result is usable, else why it is rejected.
 
-    Two tests (NB9, Part 4): first-ply failure was found, and the load falls by at least 20% after the
+    Two tests: first-ply failure was found, and the load falls by at least 20% after the
     peak (so the peak is not just the last recorded frame). A job that stopped before the target
     displacement passes if it stopped after such a drop: the outputs end at the peak. The viscous
-    energy ALLCD/ALLDMD at the peak is not a test: runs at 1% or more are kept (NB9, Part 4, Step 4)
-    and NB10 checks whether they change the surrogate.
+    energy ALLCD/ALLDMD at the peak is not a test: runs at 1% or more are kept; whether they
+    bias a fit is for the caller to check.
     """
     # Test 1: the extraction found the first point where a Hashin criterion reaches 1.
     if r.get("fpf") is None:
@@ -185,7 +188,7 @@ def patch_inp(text, values):
 
 
 def ceiling_share(lc_values, e2, g_mt, y_t):
-    """Share of elements above the sample's own matrix-tension ceiling Lc < 2 E2 G_mT / Y_T^2 (NB6)."""
+    """Share of elements above the sample's own matrix-tension ceiling Lc < 2 E2 G_mT / Y_T^2."""
     # The ceiling moves with the sample's E2, G_mT and Y_T; the element sizes Lc are fixed by the mesh.
     ceiling = 2.0 * g_mt * e2 / y_t ** 2
     return sum(lc > ceiling for lc in lc_values) / len(lc_values)
@@ -285,7 +288,7 @@ def ensure_template(args, env):
     template_dir.mkdir(parents=True, exist_ok=True)
     ncirc, nrad = MESHES[args.mesh]
     print("building the template %s.inp with Abaqus/CAE ..." % args.mesh, flush=True)
-    # --template-args adds build-script settings to the template (NB11: maxinc=0.002 maxnuminc=50000).
+    # --template-args adds build-script settings to the template (e.g. maxinc=0.002 maxnuminc=50000).
     with open(template_dir / "driver_stdout.txt", "w") as out:
         subprocess.run([sys.executable, str(SCRIPTS_DIR / "build_open_hole_tension.py"), "ncirc=%d" % ncirc,
                         "nrad=%d" % nrad, "light=1", "inp_only=1", "out=" + str(meta_path)] + args.template_args.split(),
@@ -308,7 +311,7 @@ def run_sample(row_no, row, args, launcher, keep, meta, template):
     shutil.rmtree(work, ignore_errors=True)  # a killed job's leftovers (a .lck file) would block `abaqus job=`
     work.mkdir(parents=True)
     values = {k: float(row[k]) for k in INPUTS}
-    values["G13"] = values["G12"]  # G13 = G12 in every sample: one variable (NB9)
+    values["G13"] = values["G12"]  # G13 = G12 in every sample: one variable
     (work / (name + ".inp")).write_text(patch_inp(template, values))
 
     # Wait for the launch slot and the tokens, then solve: `interactive` keeps the command running until the job ends.
@@ -373,7 +376,7 @@ def run_sample(row_no, row, args, launcher, keep, meta, template):
 
 
 def default_workers():
-    """Logical processors - 1 (one left for the machine), or fewer if memory is short (NB9, Part 2, Step 5)."""
+    """Logical processors - 1 (one left for the machine), or fewer if memory is short (each job needs about PEAK_RAM_GB)."""
     # The smaller of the processor limit and the memory limit (total RAM over one job's peak), and at least 1.
     return max(1, min(psutil.cpu_count(logical=True) - 1, int(psutil.virtual_memory().total / 2**30 / PEAK_RAM_GB)))
 
@@ -391,12 +394,12 @@ def main():
     ap.add_argument("--abaqus", default="abaqus", help="abaqus command, if it is not `abaqus` on PATH")
     ap.add_argument("--reserve", type=float, default=0.0,
                     help="share of each solver pool left free for others, e.g. 0.1 (default: none)")
-    # 1 s plus the licence query (0.5-1.5 s) is one launch every ~2 s, enough for ~170 jobs of 350 s; NB9's 5 s
-    # kept the 120-thread server at 59 jobs on average.
+    # 1 s plus the licence query (0.5-1.5 s) is one launch every ~2 s, enough for ~170 jobs of 350 s; an earlier
+    # stagger of 5 s kept a 120-thread server at 59 jobs on average.
     ap.add_argument("--stagger", type=float, default=1.0, help="seconds between job launches (default: %(default)s)")
     ap.add_argument("--template-dir", default=str(TEMPLATE_DIR), help="folder of the template input file (default: %(default)s)")
     ap.add_argument("--template-args", default="", help="extra key=value tokens for the build script when the template is built, "
-                    "e.g. \"maxinc=0.002 maxnuminc=50000\" (NB11)")
+                    "e.g. \"maxinc=0.002 maxnuminc=50000\"")
     ap.add_argument("--selftest", action="store_true")
     args = ap.parse_args()
     if args.selftest:

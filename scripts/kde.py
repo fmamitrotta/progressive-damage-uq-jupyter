@@ -2,11 +2,10 @@
 """
 kde.py
 ------
-Kernel density estimation: NB2 Part 6's own functions, unchanged, imported here rather than
-redefined -- silverman_bandwidth, kde_loo_log_likelihood, kde_loo_bandwidth (bandwidth selection
-by leave-one-out cross-validation), kde_pdf, kde_cdf, and kde_percentile (the root of the KDE's
-own closed-form CDF, by SciPy's brentq). NB2 derives and explains every one of these in full; nothing here is new
-to any notebook after NB2, which is why this module is imported rather than walked through again.
+Gaussian kernel density estimation of a one-dimensional sample: silverman_bandwidth (a
+rule-of-thumb bandwidth), kde_loo_log_likelihood and kde_loo_bandwidth (bandwidth selection by
+leave-one-out cross-validation), kde_pdf, kde_cdf, and kde_percentile (a percentile read off the
+KDE's own closed-form CDF, by SciPy's brentq).
 
 Nothing in this module touches Abaqus, and nothing in it imports `abaqus` or `odbAccess`, so
 unlike `build_fiber_tension.py` it is safe to import directly into a live Jupyter kernel.
@@ -43,7 +42,7 @@ def kde_loo_bandwidth(x, n_grid=40, lo_factor=0.3, hi_factor=2.5):
     """Choose the KDE bandwidth by grid search on the leave-one-out log-likelihood. The grid
     spans lo_factor to hi_factor times Silverman's rule, which brackets the optimum comfortably
     for the unimodal samples this repository produces. Returns (h_best, h_grid, log_likelihoods)
-    so a notebook can plot the criterion being maximised rather than just quoting its answer."""
+    so a caller can plot the criterion being maximised rather than just quoting its answer."""
     x = np.asarray(x, dtype=float)
     h_grid = silverman_bandwidth(x) * np.linspace(lo_factor, hi_factor, n_grid)  # candidate h's, centered on Silverman's rule
     ll = np.array([kde_loo_log_likelihood(x, h) for h in h_grid])  # the score for every candidate

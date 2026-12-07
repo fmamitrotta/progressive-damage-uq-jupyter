@@ -2,10 +2,10 @@
 """
 peak_reconstruction.py
 -----------------------
-The two reconstruction helpers NB1 derives and fully explains ("Reconstructing the peak and
-full-failure displacement"): fitting a line through the two increments either side of a kink in
-a run's recorded force-displacement history and reading off where the fitted lines actually
-meet or cross zero, rather than trusting the raw recorded increment nearest that event.
+Two reconstruction helpers for a single-element progressive-damage run: fitting a line through
+the two increments either side of a kink in the recorded force-displacement history and reading
+off where the fitted lines actually meet or cross zero, rather than trusting the raw recorded
+increment nearest that event.
 
 Neither function touches Abaqus or imports `abaqus`/`odbAccess`, so this module is safe to
 import directly into a live Jupyter kernel.
@@ -17,8 +17,8 @@ __all__ = ["reconstruct_peak", "reconstruct_full_failure"]
 
 def reconstruct_peak(u1, rf1, hsn_ft):
     """Reconstruct the true peak by intersecting the elastic and softening branches either side
-    of damage initiation -- NB1's fix for the solver's coarse increment spacing right around the
-    peak (see NB1's "Reconstructing the peak" section). Works identically for nlgeom=OFF and
+    of damage initiation -- a fix for the solver's coarse increment spacing right around the
+    peak, where the recorded increment nearest the peak can miss it. Works identically for nlgeom=OFF and
     nlgeom=ON runs; only the recorded u1/rf1/hsn_ft values themselves differ between the two.
 
     Returns (u1_peak, f_peak), or (nan, nan) if this run's recorded history doesn't have at
@@ -48,8 +48,7 @@ def reconstruct_peak(u1, rf1, hsn_ft):
 
 
 def reconstruct_full_failure(u1, rf1, damage_ft):
-    """Reconstruct the full-failure displacement -- NB1's method (see NB1's "Reconstructing the
-    peak and full-failure displacement" section): fit a line through the last two increments
+    """Reconstruct the full-failure displacement: fit a line through the last two increments
     still short of DAMAGEFT=1 (already on the softening branch) and extrapolate it to zero
     force. Works identically regardless of nlgeom or how many uncertain inputs fed the run.
 

@@ -6,21 +6,19 @@ Builds, solves, and extracts results for a single-element verification test of A
 built-in progressive damage model for fiber-reinforced composites (Hashin initiation, energy-based
 evolution), loaded in pure fiber-direction tension.
 
-See notebooks/01_fiber_tension_single_element.ipynb for the full theoretical background
-and the citation for every parameter set below -- this script intentionally keeps only
-short inline notes, not the full explanation. See notebooks/02_monte_carlo_fiber_strength.ipynb
-for why X_T is treated as a random variable there, sweeping this same script across many
-sampled values.
+The material is the E-glass/epoxy unidirectional lamina of Nelson, Riddle & Cairns (2017);
+every parameter below carries a short inline note on its source. Because the strength X_T,
+the fracture energy G_fT, the modulus E1, the element size and the increment cap are command
+line parameters, the same script can be swept across many sampled values.
 
-This script is independent of both notebooks and accepts its parameters on the command
-line as `key=value` tokens (see "Parameters" below) -- it is never written to disk by a
-notebook cell.
+This script accepts its parameters on the command line as `key=value` tokens (see
+"Parameters" below).
 
 Do not import this module, and do not run it directly inside a live Jupyter kernel: the
 `from abaqus import *` line below immediately hands the whole script off to a real Abaqus
-installation and terminates the calling process (see notebook 01, "Building the model in Abaqus", for why). Run it either
-directly (`python build_fiber_tension.py [key=value ...]`) or, from a notebook, via
-`subprocess` so only the child process is affected.
+installation (abqpy relaunches it there) and terminates the calling process with
+`sys.exit(0)`. Run it either directly (`python build_fiber_tension.py [key=value ...]`) or,
+from a notebook, via `subprocess` so only the child process is affected.
 
 Parameters (all optional, all `key=value` tokens, in any order):
     nlgeom=ON|OFF   geometric nonlinearity for the Static step (default ON)
@@ -30,18 +28,18 @@ Parameters (all optional, all `key=value` tokens, in any order):
                     DisplacementBC's magnitude (default 3.0)
     out=<path>      output JSON path, resolved against the current working directory if
                     relative (default fiber_tension_results.json); any parent directories
-                    are created if they don't already exist, so a notebook can point this
-                    straight at its own runs/nb0X/ folder (see notebook 01, "Building the model in Abaqus",
-                    for the runs/ convention)
-    size=<float>    edge of the square element, mm (default 10.0); notebook 07 grows it past the
-                    element-size ceiling
+                    are created if they don't already exist, so a caller can point this
+                    straight at a results folder that does not exist yet
+    size=<float>    edge of the square element, mm (default 10.0); growing it past the
+                    element-size ceiling L_c < 2 E1 G_fT / X_T^2 makes the softening law snap back
     E1=<float>      fiber-direction modulus, MPa (default 40600.0)
-    maxinc=<float>  cap on the increment, as a fraction of the step (default: none, keeping
-                    the step of notebooks 01-03). When given, the first increment equals the
-                    cap, the smallest allowed is 1e-9 and up to 5000 increments are allowed
+    maxinc=<float>  cap on the increment, as a fraction of the step (default: none, i.e. an
+                    initial increment of 0.01, a smallest of 1e-5 and at most 100 increments).
+                    When given, the first increment equals the cap, the smallest allowed is
+                    1e-9 and up to 5000 increments are allowed
 
 Example:
-    python build_fiber_tension.py nlgeom=OFF X_T=990 U1=3.0 out=../runs/nb01/fiber_tension_results_nlgeom_off.json
+    python build_fiber_tension.py nlgeom=OFF X_T=990 U1=3.0 out=../runs/fiber_tension_results_nlgeom_off.json
 
 Requires: pip install "abqpy==2023.*" (match the version to your installed Abaqus).
 """
@@ -122,12 +120,12 @@ part.BaseShell(sketch=sketch)  # extrude the sketch into a shell (no thickness y
 material = model.Material(name="GlassEpoxy_UD")  # create the material definition; every property below attaches to it
 
 material.Elastic(
-    table=((E1, 16300.0, 0.27, 16800.0, 16800.0, 6000.0),),  # E1, E2, nu12, G12, G13, G23 [MPa] -- E1 is the CLI parameter above
+    table=((E1, 16300.0, 0.27, 16800.0, 16800.0, 6000.0),),  # E1, E2, nu12, G12, G13, G23 [MPa] -- E1 is the CLI parameter above (default: the tension-column value of Nelson et al. 2017, Table 1, as are E2, nu12, G12; G13 and G23 are not reported there and are placeholders, irrelevant in pure in-plane tension)
     type=LAMINA,  # orthotropic engineering-constants form (as opposed to, e.g., isotropic or full anisotropic)
 )
 
 material.HashinDamageInitiation(
-    table=((X_T, 582.0, 60.0, 35.0, 112.0, 124.0),),  # XT, XC, YT, YC, SL, ST [MPa] -- XT is the CLI parameter above; the rest are the notebook's fixed values
+    table=((X_T, 582.0, 60.0, 35.0, 112.0, 124.0),),  # XT, XC, YT, YC, SL, ST [MPa] -- XT is the CLI parameter above (default and the rest: Nelson et al. 2017, Table 2)
     alpha=1.0,  # shear-influence coefficient in the fiber-tension criterion -- alpha=1 recovers Hashin (1980);
     # NOTE: abqpy's local type stub for this method also lists several MSFLD-criterion
     # parameters (feq, fnn, frequency, ...) that do not apply to Hashin -- a known
@@ -136,8 +134,8 @@ material.HashinDamageInitiation(
 
 material.hashinDamageInitiation.DamageEvolution(
     type=ENERGY,  # the evolution law is driven by fracture energy, not by a displacement value directly
-    table=((G_FT, 757.0, 78.0, 45.5),),  # GfT, GfC, GmT, GmC [N/mm] -- GfT is the CLI parameter above (default 1290.0, NB1's literal source value); the rest are the notebook's fixed values
-    softening=LINEAR,  # stress drops linearly with equivalent displacement once damage initiates -- see NB1
+    table=((G_FT, 757.0, 78.0, 45.5),),  # GfT, GfC, GmT, GmC [N/mm] -- GfT is the CLI parameter above (default 1290.0 and the rest: the initial area-under-the-curve estimates of Nelson et al. 2017, converted from J/m^2 to N/mm; the paper later raised them to match its experiments, which is not done here)
+    softening=LINEAR,  # stress drops linearly with equivalent displacement once damage initiates
 )
 
 # ---------------------------------------------------------------------------------
@@ -155,7 +153,7 @@ part.MaterialOrientation(region=(part.faces,), orientationType=GLOBAL, axis=AXIS
 part.seedPart(size=2 * EL_SIZE)  # larger than the part -> exactly one element per edge
 part.setElementType(
     regions=(part.faces,),
-    elemTypes=(mesh.ElemType(elemCode=S4R, elemLibrary=STANDARD),),  # 4-node reduced-integration shell -- see NB1 for what "reduced integration" means
+    elemTypes=(mesh.ElemType(elemCode=S4R, elemLibrary=STANDARD),),  # 4-node reduced-integration shell: one in-plane integration point per section point, which avoids shear locking (hourglass modes are suppressed by Abaqus's built-in control)
 )
 part.generateMesh()  # actually mesh the part with the seed size and element type set above
 
@@ -177,32 +175,34 @@ assembly.Set(name="X10-Edge", nodes=x10_nodes)
 assembly.Set(name="Y0-Edge", nodes=y0_nodes)
 
 # ---------------------------------------------------------------------------------
-# Step: Static, General (displacement-controlled) -- see NB1 for why.
+# Step: Static, General (displacement-controlled): the load falls after the peak, so a
+# force-controlled solve could not follow the softening branch.
 # TARGET_U1 and NLGEOM_ON are the CLI parameters parsed above. With the default Ramp
 # amplitude, step time 0->1 maps linearly onto edge displacement 0->TARGET_U1 (applied
 # below), so automatic incrementation in step time is equivalently automatic incrementation
 # in displacement.
 # ---------------------------------------------------------------------------------
-if MAX_INC is None:  # the step of notebooks 01-03
+if MAX_INC is None:  # the default step
     increments = dict(
         initialInc=0.01,  # increment size to attempt first
         minInc=1e-5,  # smallest increment Abaqus is allowed to shrink to before giving up
         maxNumInc=100,  # upper bound on how many increments the step is allowed to take
     )
-else:  # notebook 07: capped increments, so the softening branch is recorded in fine steps
+else:  # capped increments, so the softening branch is recorded in fine steps
     increments = dict(initialInc=MAX_INC, maxInc=MAX_INC,  # Abaqus refuses a first increment above the cap
-                      minInc=1e-9, maxNumInc=5000)  # never the limit that stops a run (as in notebook 06)
+                      minInc=1e-9, maxNumInc=5000)  # never the limit that stops a run
 model.StaticStep(
     name="Tension",
     previous="Initial",  # this step follows Abaqus's implicit "Initial" step (where the BCs below that use createStepName="Initial" are defined)
-    nlgeom=ON if NLGEOM_ON else OFF,  # geometric nonlinearity -- see NB1 for what changes when this is OFF vs ON
+    nlgeom=ON if NLGEOM_ON else OFF,  # geometric nonlinearity: OFF is the small-strain (linear kinematics) response, ON adds the large-strain and shrinking-cross-section effects
     timePeriod=1.0,  # the step runs from time 0 to 1 -- arbitrary in itself, meaningful only through the Ramp amplitude mapping it onto displacement below
     **increments
 )
 
 # ---------------------------------------------------------------------------------
 # Boundary conditions -- an essential (rigid-body-removing) scheme, consistent with the
-# target uniform field U1=k1*x, U2=k2*y (see NB1)
+# target uniform field U1=k1*x, U2=k2*y (homogeneous uniaxial tension: stretch k1>0 along x,
+# free Poisson contraction k2<0 along y)
 # ---------------------------------------------------------------------------------
 model.DisplacementBC(name="U1-fixed", createStepName="Initial", region=assembly.sets["X0-Edge"], u1=SET)  # U1=0 on the fixed edge -- removes x-translation and in-plane (about Z) rotation
 model.DisplacementBC(name="U2-fixed", createStepName="Initial", region=assembly.sets["Y0-Edge"], u2=SET)  # U2=0 on the y=0 edge -- removes y-translation, consistent with U2=k2*y=0 there
@@ -233,7 +233,7 @@ model.keywordBlock.replace(
     history_output_index,
     "*Output, history\n"
     "*Node Output, nset=X10-Edge\n"
-    "U1, U2, RF1",  # the three quantities the notebook actually reads back afterward
+    "U1, U2, RF1",  # the three quantities read back afterward
 )
 
 # ---------------------------------------------------------------------------------
@@ -241,10 +241,10 @@ model.keywordBlock.replace(
 # ---------------------------------------------------------------------------------
 job = mdb.Job(name="FiberTension", model="FiberTension")  # define a job that solves the "FiberTension" model
 job.submit()  # hand the generated input file to the Abaqus/Standard solver
-job.waitForCompletion()  # block until the solver process exits (success or failure -- see NB1 for why this doesn't raise on failure)
+job.waitForCompletion()  # block until the solver process exits; this returns normally even if the solve failed, so success is judged by the output file below existing
 
 # ---------------------------------------------------------------------------------
-# Extract results to a plain JSON file for the notebook's live kernel to read afterward.
+# Extract results to a plain JSON file for the calling process to read afterward.
 # The "X10-Edge" node set has TWO nodes (the two corners of the
 # loaded edge), and Abaqus records history output per node, not per set, so RF1 has to
 # be summed across both nodes to get the total edge reaction force.
@@ -293,9 +293,9 @@ results = {
     "hsn_ft": hsn_ft,
     "hsn_mt": hsn_mt,
 }
-if PARAMS["maxinc"]:  # notebook 07's runs also record their inputs and the solver's warnings
+if PARAMS["maxinc"]:  # a run with a capped increment also records its inputs and the solver's warnings
     results.update({"size": EL_SIZE, "e1": E1, "maxinc": MAX_INC})
-    # The distinct warning texts of the message file, so a notebook can show what Abaqus reported
+    # The distinct warning texts of the message file, so a caller can show what Abaqus reported
     # without reading the (unpublished) .msg file itself.
     with open("FiberTension.msg") as f:
         results["msg_warnings"] = sorted(set(line.split("***WARNING:", 1)[1].strip()
@@ -304,8 +304,8 @@ out_dir = os.path.dirname(OUT_NAME)
 if out_dir and not os.path.isdir(out_dir):  # OUT_NAME may be a bare filename (no directory
     # component) -- nothing to create then. Abaqus's own Python kernel is Python 2, whose
     # os.makedirs has no exist_ok kwarg, hence the isdir check instead of a try/except.
-    os.makedirs(out_dir)  # lets a caller point straight at a not-yet-existing runs/nb0X/
-with open(OUT_NAME, "w") as f:  # relative to the current working directory (scripts/, when launched via a notebook's subprocess call)
+    os.makedirs(out_dir)  # lets a caller point straight at a not-yet-existing results folder
+with open(OUT_NAME, "w") as f:  # relative to the current working directory (scripts/, when launched by a caller's subprocess call)
     json.dump(results, f, indent=2)
 
-odb.close()  # release the .odb file so the notebook (or a future run of this script) can read/overwrite it
+odb.close()  # release the .odb file so the caller (or a future run of this script) can read/overwrite it

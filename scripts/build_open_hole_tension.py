@@ -10,23 +10,24 @@ criteria with an energy-based linear-softening damage evolution law -- unlike ei
 reference, which used strength-based criteria with no fracture energy (Thapa: sudden
 stiffness knockdown to 1%; Liu: nodal-force release in a custom user element).
 
-See notebooks/06_open_hole_tension.ipynb for the full theoretical background, every
-parameter's citation, and the comparison against the two reference papers -- this script
-intentionally keeps only short inline notes, not the full explanation.
+Every parameter's default and its source are listed under "Parameters" below; the script
+keeps only short inline notes on the model itself.
 
 Do not import this module, and do not run it directly inside a live Jupyter kernel: the
 `from abaqus import *` line below immediately hands the whole script off to a real Abaqus
-installation and terminates the calling process (see notebook 01, "Building the model in Abaqus", for why). Run it either
-directly (`python build_open_hole_tension.py [key=value ...]`) or, from a notebook, via
-`subprocess` so only the child process is affected.
+installation (abqpy relaunches it there) and terminates the calling process with
+`sys.exit(0)`. Run it either directly (`python build_open_hole_tension.py [key=value ...]`)
+or, from a notebook, via `subprocess` so only the child process is affected.
 
 Parameters (all optional, all `key=value` tokens, in any order):
     ncirc=<int>     elements along each quadrant's hole arc AND its opposite outer plate edge
                     (the circumferential direction of the radial "pie slice" mesh; default 60)
     nrad=<int>      elements along each radial cut, graded so elements are smallest at the
-                    hole (default 45). The default 60 x 45 x 4 = 10,800-element mesh is NB6's
-                    reference mesh, the coarsest one whose elements all respect the
-                    matrix-tension element-size limit L_c < 1.33 mm.
+                    hole (default 45). The default 60 x 45 x 4 = 10,800-element mesh is the
+                    coarsest of this layout whose elements all respect the matrix-tension
+                    element-size limit L_c < 1.33 mm (the largest element for which the
+                    energy-based softening law does not snap back, L_c < 2 E G / sigma_0^2).
+                    ncirc=20 nrad=15 gives the 1,200-element coarse mesh.
     E1, E2, nu12, G12, G13, G23=<float>
                     lamina elastic constants, MPa (defaults: Liu Table 1 -- E1=172400,
                     E2=10300, nu12=0.32, G12=G13=5520, G23=3450)
@@ -36,17 +37,29 @@ Parameters (all optional, all `key=value` tokens, in any order):
                     Y_T=65.5, Y_C=248, S_L=S_T=122)
     G_fT, G_fC, G_mT, G_mC=<float>
                     fracture energies, N/mm (defaults: Camanho, Maimi & Davila 2007, IM7-8552
-                    -- 81.5, 106.3, 0.2774, 0.7879; a flagged resin substitution, see NB6)
+                    -- 81.5, 106.3 [Table 5: G_1+, G_1-], 0.2774 [Table 3: G_2+] and 0.7879
+                    [Table 3: the mode-II energy G_6, standing in for the unmeasured
+                    transverse-compression one], all in kJ/m^2 = N/mm; a pedagogical
+                    substitution: no intralaminar fracture energies were found for the
+                    benchmark's IM7/5250-4, so those measured for IM7-8552, the same fiber
+                    in a toughened epoxy, are used)
     alpha=<float>   shear-influence coefficient in the tensile-fiber Hashin criterion (default 1)
-    visc=<float>    damage-stabilization viscosity, all four modes (default 1e-4, chosen in NB6)
-    U2=<float>      target displacement at the loaded (top) edge, mm (default 1.3, Thapa's)
+    visc=<float>    damage-stabilization viscosity, all four modes (default 1e-4: the largest
+                    value of the grid tried on the coarse mesh for which the viscous-to-damage
+                    energy ratio ALLCD/ALLDMD stays below 1% at the peak load -- 0.13-0.20% at
+                    1e-4 against 1.8-5.8% at 1e-3; the price is a peak about 2% above the
+                    zero-viscosity plateau)
+    U2=<float>      target displacement at the loaded (top) edge, mm (default 1.3, as in
+                    Thapa et al. 2021)
     maxinc, mininc=<float>, maxnuminc=<int>
                     StaticStep automatic-incrementation settings (maxInc, minInc, maxNumInc;
                     the initial increment is set equal to maxInc). Abaqus's own defaults are
-                    1 (no cap), 1e-5 and 100; this script's defaults, 0.01, 1e-9 and 5000, are
-                    the values NB6 settles on, and NB6 explains why each differs. A run that
-                    hits maxnuminc stops with every frame so far still in the .odb and is
-                    extracted normally.
+                    1 (no cap), 1e-5 and 100; this script's defaults are 0.01, 1e-9 and 5000.
+                    maxinc 0.01 is a cost compromise on the coarse mesh (415 increments against
+                    613 at 0.002 and 1178 at 0.001; the peak is 1.2% below its cap-converged
+                    value at visc=1e-4); mininc and maxnuminc are set so that neither is ever
+                    the limit that stops a run. A run that hits maxnuminc stops with every
+                    frame so far still in the .odb and is extracted normally.
     cpus=<int>      cores for the solver (default 1), run as threads of one process
                     (multiprocessingMode=THREADS, set explicitly so Windows and Linux behave
                     alike), with numDomains set equal to cpus, which this kernel requires even
@@ -59,9 +72,9 @@ Parameters (all optional, all `key=value` tokens, in any order):
     mesh_only=1     build and mesh the part, write mesh statistics and the mesh itself, and stop
     inp_only=1      build the model, write the job's input file (<stem>.inp) and a JSON with the
                     mesh statistics, every element's Lc, the gross area and the ply angles, and stop
-                    (the template of NB9's campaign, which solves it without CAE)
+                    (a template that a campaign driver patches and solves without CAE)
     damage_u2=<mm,mm,...>
-                    full runs (NB11): extra frames of the damage CSV, tagged "u<value>", the last
+                    full runs: extra frames of the damage CSV, tagged "u<value>", the last
                     frame at or below each applied displacement (default none)
     out=<path>      output JSON path (default oht_results.json). The Abaqus job runs inside the
                     same directory, named after the JSON's stem. Companion files with the same
@@ -70,7 +83,7 @@ Parameters (all optional, all `key=value` tokens, in any order):
                     tagged frames; full runs only).
 
 Example:
-    python build_open_hole_tension.py ncirc=20 nrad=15 out=../runs/nb06/M1.json
+    python build_open_hole_tension.py ncirc=20 nrad=15 out=../runs/coarse.json
 
 Requires: pip install "abqpy==2023.*" (match the version to your installed Abaqus).
 """
@@ -172,7 +185,7 @@ SCRIPT_DIR = next(os.path.dirname(os.path.abspath(t.split("=")[-1])) for t in ar
 
 # Resolve the output path to an ABSOLUTE path now, before the os.chdir() further down, so
 # every named run (JSON, mesh JSON, damage CSV, and the Abaqus job's own files) is
-# self-contained in one directory (normally runs/nb06/).
+# self-contained in one directory (normally a folder under runs/).
 OUT_NAME = os.path.abspath(PARAMS["out"])
 OUT_DIR = os.path.dirname(OUT_NAME)
 if OUT_DIR and not os.path.isdir(OUT_DIR):  # Abaqus's kernel is Python 2: no exist_ok kwarg
@@ -245,7 +258,9 @@ for k in range(4):
 # ---------------------------------------------------------------------------------
 # Material: IM7/5250-4 (Liu et al. 2010, Table 1) with Hashin damage initiation,
 # energy-based linear-softening evolution (Lapczyk & Hurtado 2007), and viscous damage
-# stabilization (see NB6 for why a multi-element softening problem needs it).
+# stabilization (softening gives a negative tangent stiffness, which the implicit solver
+# struggles to converge on once many elements soften together; the viscosity makes each damage
+# variable lag toward its softening-law value).
 # ---------------------------------------------------------------------------------
 material = model.Material(name="IM7_5250-4")
 material.Elastic(
@@ -355,7 +370,7 @@ instance = assembly.Instance(name="Plate-1", part=part, dependent=ON)
 # `element.connectivity` holds 0-based SEQUENCE POSITIONS into instance.nodes, not labels.
 # NOTE: `from abaqus import *` shadows the builtin `sum` -- accumulate manually.
 # ---------------------------------------------------------------------------------
-LC_CEILING_MT = 2.0 * G_MT * E2 / Y_T ** 2  # mm, matrix-tension snap-back limit (NB6)
+LC_CEILING_MT = 2.0 * G_MT * E2 / Y_T ** 2  # mm, matrix-tension snap-back limit (2 E G / sigma_0^2 with the matrix-tension values)
 lc_values, aspect_values = [], []
 element_area, element_centroids = {}, {}
 for element in instance.elements:
@@ -389,7 +404,7 @@ mesh_stats = {
     "frac_elements_over_ceiling": float(n_over) / N_ELEMENTS,
 }
 
-# The mesh itself, for the notebook's mesh and damage-map plots (a campaign does not plot it).
+# The mesh itself, for mesh and damage-map plots (a campaign does not plot it).
 if not LIGHT:
     with open(STEM + "_mesh.json", "w") as f:
         json.dump(
@@ -426,7 +441,8 @@ assembly.Set(name="Bottom-Center", nodes=bottom_center_nodes)
 
 # ---------------------------------------------------------------------------------
 # Step: Static, General, displacement-controlled, geometrically nonlinear. Incrementation
-# settings are CLI parameters; NB6 explains each departure from Abaqus's own defaults.
+# settings are CLI parameters; the docstring above gives the reason for each departure from
+# Abaqus's own defaults.
 # ---------------------------------------------------------------------------------
 model.StaticStep(
     name="Tension",
@@ -457,7 +473,7 @@ model.DisplacementBC(name="Applied-Tension", createStepName="Tension", region=as
 # Output requests, edited into the keyword block (this install's Model has no output-request
 # API). Element output at the MIDDLE section point of each ply only (2, 5,
 # ..., 23): the state is pure membrane, so a ply's three section points carry the same value.
-# Node output U only, to view the deformed shape in Abaqus/CAE; the notebook reads none.
+# Node output U only, to view the deformed shape in Abaqus/CAE; nothing reads it back.
 # ---------------------------------------------------------------------------------
 model.keywordBlock.synchVersions(storeNodesAndElements=False)
 sie_blocks = model.keywordBlock.sieBlocks
@@ -485,7 +501,7 @@ model.keywordBlock.replace(
     "*Node Output, nset=Top-Edge\n"
     "U2, RF2\n"
     "*Energy Output\n"
-    "ALLCD, ALLDMD",  # viscous vs. damage dissipation (NB6)
+    "ALLCD, ALLDMD",  # viscous vs. damage dissipation, whose ratio at the peak checks that the viscosity stays small
 )
 
 # ---------------------------------------------------------------------------------
@@ -512,7 +528,7 @@ PARAMS_ECHO = {
 }
 
 # inp_only=1: write the input file (<job>.inp, next to the JSON) and stop. A campaign patches its
-# material data lines per sample and solves it without CAE (oht_campaign.py, NB9); the JSON carries
+# material data lines per sample and solves it without CAE (oht_campaign.py); the JSON carries
 # what that needs: every element's Lc for the sample's own ceiling, the gross area and the ply angles.
 if INP_ONLY:
     job.writeInput(consistencyChecking=OFF)
@@ -539,7 +555,7 @@ extracted = extract(JOB_NAME, LIGHT, GROSS_AREA, physical_angles, element_centro
                     [float(v) for v in PARAMS["damage_u2"].split(",") if v.strip()])
 
 # ---------------------------------------------------------------------------------
-# Main results JSON -- every CLI parameter echoed back, plus everything NB6 reads.
+# Main results JSON -- every CLI parameter echoed back, plus everything a caller reads back.
 # ---------------------------------------------------------------------------------
 results = dict(mesh_stats)
 results.update(PARAMS_ECHO)

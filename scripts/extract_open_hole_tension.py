@@ -9,15 +9,15 @@ fiber-tension failure (and, for full runs, the per-ply damage).
 
 Abaqus-side (it imports odbAccess), and written for Abaqus 2023's Python 2.7. Two ways in:
   - build_open_hole_tension.py imports `extract` inside its Abaqus/CAE session, right after the
-    job, so NB6's one-pass runs are unchanged;
-  - a campaign that solves a ready-made input file (NB9, oht_campaign.py) runs it without CAE,
+    job, so a one-pass run (build, solve, read) needs no separate step;
+  - a campaign that solves a ready-made input file (oht_campaign.py) runs it without CAE,
     and so without a CAE licence token, in the job's own folder:
 
         abaqus python extract_open_hole_tension.py job=s0042 meta=<template>.json out=s0042_extract.json
 
     `meta` is the JSON that build_open_hole_tension.py writes with inp_only=1: it supplies the
     gross section area and the ply angles. Light mode is implied (no damage field is read).
-  - on a finished full run, `history_elements=705,750 history_csv=<file>` (NB11) writes the four
+  - on a finished full run, `history_elements=705,750 history_csv=<file>` writes the four
     Hashin criteria and four damage variables of those elements at every frame, ply by ply.
 
 Never import this module in a notebook: `odbAccess` exists only inside Abaqus.
@@ -73,12 +73,12 @@ def extrapolate_event(u2_list, rf2_list, crit_history, quadratic, gross_area, th
 
 
 def extract(job_name, light, gross_area, physical_angles, element_centroids=None, damage_csv=None, damage_u2=()):
-    """Read job `job_name` (in the current folder) and return the results dict NB6 and NB9 read.
+    """Read job `job_name` (in the current folder) and return the results dict (load-displacement and energy histories, peak, first-ply failure, ...).
 
     gross_area [mm^2] turns loads into gross-section stresses; physical_angles (top ply first)
     says which plies are 0 deg. The damage CSV is written to `damage_csv` only for a full run
     (light=False), which also needs `element_centroids` {element label: (x, y)}.
-    damage_u2 (NB11): applied displacements [mm]; the CSV gets one more tagged frame "u<value>" for each, the last
+    damage_u2: applied displacements [mm]; the CSV gets one more tagged frame "u<value>" for each, the last
     frame at or below it (so the damage can be drawn at fixed displacements of different runs).
     """
     sta_tail = ""
@@ -130,7 +130,7 @@ def extract(job_name, light, gross_area, physical_angles, element_centroids=None
 
     # A job that stops early (too many attempts in an increment) has Abaqus write the last, unconverged attempt as
     # one more frame and history point, at the step time of the last converged increment, with a load that can be
-    # garbage (NB9: -4.5e11 N, 722 kN). Drop it, so that only converged increments are read.
+    # garbage (seen in campaign runs: -4.5e11 N, 722 kN). Drop it, so that only converged increments are read.
     n_frames = len(u2)
     if not completed and n_frames >= 2 and u2_history[-1][0] == u2_history[-2][0]:
         n_frames -= 1
@@ -149,7 +149,7 @@ def extract(job_name, light, gross_area, physical_angles, element_centroids=None
     crit_ft_0deg_history = []
     ply_max_damage = dict((name, []) for name in DMG_NAMES)  # [frame][ply]
     # Element label -> first frame at which any of its 0-deg section points reaches HSNFTCRT >= 1: the order in
-    # which fiber-tension damage initiates across the 0-deg plies (NB11).
+    # which fiber-tension damage initiates across the 0-deg plies.
     ft0_first_frame = {}
     frames = [step.frames[i] for i in range(n_frames)]  # an ODB frame sequence cannot be sliced
     for frame_index, frame in enumerate(frames):
@@ -253,7 +253,7 @@ def extract(job_name, light, gross_area, physical_angles, element_centroids=None
 
 def element_history(job_name, labels, history_csv):
     """Write, for every frame of a finished full run, the four Hashin criteria and four damage variables of the elements
-    `labels`, ply by ply (NB11: which criterion of which ply an element meets first). One row per frame, element and ply:
+    `labels`, ply by ply (which criterion of which ply an element meets first). One row per frame, element and ply:
     frame,u2,element_label,ply,HSNFTCRT,HSNFCCRT,HSNMTCRT,HSNMCCRT,DAMAGEFT,DAMAGEFC,DAMAGEMT,DAMAGEMC.
     """
     odb = openOdb(job_name + ".odb", readOnly=True)
@@ -296,14 +296,14 @@ if __name__ == "__main__":
         else:
             i += 1
     if "history_csv" in args:
-        # NB11: per-frame criteria and damage of a few elements of a finished full run (needs no meta file):
+        # Per-frame criteria and damage of a few elements of a finished full run (needs no meta file):
         #   abaqus python extract_open_hole_tension.py job=a35_inc001 history_elements=705,750 history_csv=a35_inc001_history.csv
         element_history(args["job"], [int(v) for v in args["history_elements"].split(",")], args["history_csv"])
         sys.exit(0)
     with open(args["meta"]) as f:
         meta = json.load(f)
     if "damage_csv" in args:
-        # Full mode on a finished job (NB11): also needs mesh=<run>_mesh.json (as written by a full run) for the
+        # Full mode on a finished job: also needs mesh=<run>_mesh.json (as written by a full run) for the
         # element centroids, and takes damage_u2=0.55,0.60,... for the extra frames.
         with open(args["mesh"]) as f:
             mesh = json.load(f)

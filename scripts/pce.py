@@ -2,13 +2,12 @@
 """
 pce.py
 ------
-Polynomial chaos expansion: NB8 Part 2's own functions, unchanged, imported here rather than
-redefined -- total_order_indices (the multi-indices of a total-order expansion), design_matrix
-(every basis polynomial at every sample), basis_norms (E[psi^2] = prod alpha_k!), fit_pce (point
-collocation by least squares) and relative_mse (the validation error epsilon, Thapa et al.
-Eq. 34) and sobol_indices (first-order and total Sobol' indices from the coefficients, Thapa et al.
-Eqs. 29-33). NB8 derives and explains every one of them and checks them against a function with known
-coefficients, which is why later notebooks import this module rather than walk through it again.
+Polynomial chaos expansion in a probabilists' Hermite basis (standard Normal inputs):
+total_order_indices (the multi-indices of a total-order expansion), design_matrix (every basis
+polynomial at every sample), basis_norms (E[psi^2] = prod alpha_k!), fit_pce (point collocation
+by least squares), relative_mse (the validation error epsilon, Thapa et al. (2021), Eq. 34) and
+sobol_indices (first-order and total Sobol' indices from the coefficients, Thapa et al. (2021),
+Eqs. 29-33).
 
 Nothing in this module touches Abaqus, and nothing in it imports `abaqus` or `odbAccess`, so it is
 safe to import directly into a live Jupyter kernel.

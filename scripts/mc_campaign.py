@@ -2,12 +2,11 @@
 """
 mc_campaign.py
 --------------
-NB2 Part 5's own campaign machinery -- run_one_sample, load_campaign, run_campaign -- unchanged
-apart from one addition every notebook after NB2 needs: an `nlgeom` argument, since NB2's own
-inline version only ever ran nlgeom=OFF. Imported here rather than redefined, exactly like
-`kde.py`'s KDE functions: nothing below is new to any notebook after NB2, which already defined
-and explained every one of these pieces in full (NB2 Part 5, "Launching one Abaqus run" through
-"Running (and resuming) the whole campaign").
+Campaign machinery for the single-element fibre-tension model, one Abaqus run per sampled
+X_T: run_one_sample (one run, resumable: skipped if its result file exists), load_campaign
+(a campaign's summary CSV back into arrays) and run_campaign (every sample in order, appending
+one summary row per sample, resumable). The geometric-nonlinearity setting is an `nlgeom`
+argument and any other build-script parameter is passed through as key=value.
 
 Because it never does `from abaqus import *`, this module is safe to import directly into a
 live Jupyter kernel (unlike `build_fiber_tension.py`, which must only ever be invoked via
@@ -28,8 +27,8 @@ SCRIPTS_DIR = Path(__file__).parent  # where build_fiber_tension.py itself lives
 
 # One column per quantity a completed sample needs: the sampled input, both definitions of the
 # peak force (raw vs. reconstructed), the HSNFTCRT budget check, and the run's own wall-clock
-# time. Matches the header already written to runs/nb02/summary.csv and runs/nb03/*.csv, so a
-# csv.DictWriter appending to either file lines up with what is already on disk.
+# time. A csv.DictWriter appending to a summary file written with this header lines up with
+# what is already on disk.
 FIELDNAMES = ["sample_index", "x_t_mpa", "f_peak_raw_n", "u1_peak_raw_mm",
               "f_peak_recon_n", "u1_peak_recon_mm", "hsnftcrt_max", "hsnftcrt_ok", "run_seconds"]
 
@@ -38,7 +37,7 @@ def run_one_sample(x_t, run_json, target_u1, nlgeom="OFF", **extra):
     """Run build_fiber_tension.py once for the given X_T (and nlgeom setting), and save its full
     recorded force-displacement/damage history straight to run_json. build_fiber_tension.py's
     own `out=` parameter creates run_json's parent folder automatically if it doesn't exist yet,
-    so there is no separate directory setup here. Any other script parameter (NB7: G_fT, size,
+    so there is no separate directory setup here. Any other script parameter (G_fT, size,
     E1, maxinc) is passed through `extra` as a key=value token.
 
     If run_json already exists, the Abaqus call is skipped entirely and the saved history is
@@ -81,7 +80,7 @@ def load_campaign(summary_csv, n_max=None):
     """Read a campaign's summary CSV back into plain numpy arrays, sorted by sample index.
 
     `n_max`, if given, truncates to the first `n_max` samples (by sample_index) -- this is what
-    lets a notebook report on exactly some earlier prefix of a campaign even after later batches
+    lets a caller report on exactly some earlier prefix of a campaign even after later batches
     have appended more rows to the same CSV.
 
     A campaign with no file yet (nothing run so far) reads back as empty arrays rather than
@@ -113,7 +112,7 @@ def run_campaign(x_t_campaign, runs_dir, summary_csv, target_u1, nlgeom="OFF", v
     first n_done values of x_t_campaign" -- checked explicitly before trusting it, so a changed
     seed can never silently mix two different campaigns' results.
 
-    `verbose=False` silences the progress/summary printing, for a caller (NB3's batching driver)
+    `verbose=False` silences the progress/summary printing, for a caller (a batching driver)
     that calls this once per batch and reports its own progress instead.
     """
     runs_dir = Path(runs_dir)
@@ -124,7 +123,7 @@ def run_campaign(x_t_campaign, runs_dir, summary_csv, target_u1, nlgeom="OFF", v
     n_done = len(existing["x_t"])
     # Compare only the OVERLAP between what's already on disk and what this call asked for: a
     # caller that hands x_t_campaign a shorter, still-growing prefix each time (an open-ended
-    # batching loop, see NB3) can have n_done > len(x_t_campaign) -- that's not a mismatch, it
+    # batching loop) can have n_done > len(x_t_campaign) -- that's not a mismatch, it
     # just means this batch's own samples are already all recorded, and the loop below (which
     # only ever runs range(n_done, len(x_t_campaign))) correctly does nothing in that case.
     n_check = min(n_done, len(x_t_campaign))
